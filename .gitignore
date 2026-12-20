@@ -1,0 +1,13 @@
+.dart_tool/
+.packages
+build/
+pubspec.lock
+*.log
+*.iml
+.idea/
+.vscode/
+windows/flutter/ephemeral/
+dist/
+installer/Output/
+android/local.properties
+android/.gradle/
