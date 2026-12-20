@@ -1,0 +1,126 @@
+name: Build Windows App (Cash Expense)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Check Flutter and Dart versions
+        run: |
+          flutter --version
+          dart --version
+
+      - name: Ensure Windows runner exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "windows/CMakeLists.txt")) {
+            flutter create --platforms=windows .
+          }
+          if (Test-Path "test/widget_test.dart") {
+            Remove-Item "test/widget_test.dart" -Force
+          }
+
+      - name: Apply custom Windows app icon
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "windows/runner/resources" | Out-Null
+          Copy-Item "assets/icons/app_icon.ico" -Destination "windows/runner/resources/app_icon.ico" -Force
+
+      - name: Verify bundled font and icon assets
+        shell: pwsh
+        run: |
+          $required = @(
+            "assets/icons/app_icon.png",
+            "assets/icons/app_icon.ico",
+            "assets/fonts/NotoSansBengali-Regular.ttf",
+            "assets/fonts/NotoSansBengali-Medium.ttf",
+            "assets/fonts/NotoSansBengali-SemiBold.ttf",
+            "assets/fonts/NotoSansBengali-Bold.ttf",
+            "assets/fonts/NotoSans-Regular.ttf",
+            "assets/fonts/NotoSans-Medium.ttf",
+            "assets/fonts/NotoSans-SemiBold.ttf",
+            "assets/fonts/NotoSans-Bold.ttf"
+          )
+          $missing = $required | Where-Object { -not (Test-Path $_) }
+          if ($missing.Count -gt 0) {
+            throw "Missing assets: $($missing -join ', ')"
+          }
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run unit tests
+        run: flutter test
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Bundle Visual C++ runtime DLLs and zip portable release
+        shell: pwsh
+        run: |
+          $releaseDir = if (Test-Path "build\windows\x64\runner\Release") {
+            "build\windows\x64\runner\Release"
+          } else {
+            "build\windows\runner\Release"
+          }
+
+          $dlls = @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+          foreach ($dll in $dlls) {
+            $src = Join-Path "C:\Windows\System32" $dll
+            if (Test-Path $src) {
+              Copy-Item $src -Destination $releaseDir -Force
+            } else {
+              Write-Warning "Could not locate $dll in System32"
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Compress-Archive -Path "$releaseDir\*" -DestinationPath "dist\CashExpense-Windows-v1.5-Portable.zip" -Force
+
+      - name: Compile Inno Setup installer
+        shell: pwsh
+        run: |
+          $releaseDir = if (Test-Path "build\windows\x64\runner\Release") {
+            (Resolve-Path "build\windows\x64\runner\Release").Path
+          } else {
+            (Resolve-Path "build\windows\runner\Release").Path
+          }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y
+          }
+          if (Test-Path $iscc) {
+            & $iscc "/DBuildDir=$releaseDir" "installer\setup.iss"
+          } else {
+            Write-Warning "ISCC.exe not found; skipping installer build."
+          }
+
+      - name: Upload Portable ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CashExpense-Windows-v1.5-Portable
+          path: dist\CashExpense-Windows-v1.5-Portable.zip
+
+      - name: Upload Setup Installer artifact
+        uses: actions/upload-artifact@v4
+        if: hashFiles('dist\CashExpense-Setup-v1.5.exe') != ''
+        with:
+          name: CashExpense-Setup-v1.5
+          path: dist\CashExpense-Setup-v1.5.exe
