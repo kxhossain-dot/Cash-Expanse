@@ -1,0 +1,7 @@
+linter:
+  rules:
+    avoid_print: true
+    prefer_const_constructors: false
+    prefer_final_fields: true
+    use_key_in_widget_constructors: true
+    always_declare_return_types: true
